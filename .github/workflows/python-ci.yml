@@ -51,7 +51,7 @@ jobs:
     services:
       postgres:
         # An empty image means no service: the only way to make a service optional.
-        image: ${{ inputs.postgres && 'postgres:17-alpine@sha256:eee6c6e1b0894fa4fe0075eb054af9fd1cf39a35321c2d4110626cfe506411fb' || '' }}
+        image: ${{ inputs.postgres && 'postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67' || '' }}
         env:
           POSTGRES_PASSWORD: postgres
         ports:
