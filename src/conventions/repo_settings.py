@@ -96,18 +96,14 @@ def protection_payload(cfg: Config) -> dict[str, Any]:
     }
 
 
-def default_branch(cfg: Config) -> str:
-    return "dev" if cfg.flow == "dev" else "main"
-
-
 def diff_repo(actual: dict[str, Any], cfg: Config) -> list[str]:
     problems = [
         f"{key} is {actual.get(key)!r}, should be {want!r}"
         for key, want in REPO_FIELDS.items()
         if actual.get(key) != want
     ]
-    if actual.get("default_branch") != default_branch(cfg):
-        problems.append(f"default branch is {actual.get('default_branch')!r}, should be {default_branch(cfg)!r}")
+    if actual.get("default_branch") != cfg.default_branch:
+        problems.append(f"default branch is {actual.get('default_branch')!r}, should be {cfg.default_branch!r}")
     return problems
 
 
@@ -209,8 +205,8 @@ def apply(repo: str, cfg: Config) -> tuple[list[str], list[str]]:
     """What was done, and the warnings: branches that can't be protected on this plan."""
     done = []
     warnings = []
-    repo_info = gh("-X", "PATCH", f"repos/{repo}", payload={**REPO_FIELDS, "default_branch": default_branch(cfg)})
-    done.append(f"{repo}: merge commits only, branches deleted on merge, default branch {default_branch(cfg)}")
+    repo_info = gh("-X", "PATCH", f"repos/{repo}", payload={**REPO_FIELDS, "default_branch": cfg.default_branch})
+    done.append(f"{repo}: merge commits only, branches deleted on merge, default branch {cfg.default_branch}")
     for branch in cfg.protected_branches:
         try:
             gh("-X", "PUT", f"repos/{repo}/branches/{branch}/protection", payload=protection_payload(cfg))

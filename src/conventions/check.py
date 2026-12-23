@@ -8,13 +8,12 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 import tomllib
 from pathlib import Path
 from typing import Any
 
 from conventions import __version__
-from conventions.config import Config
+from conventions.config import Config, run_git
 from conventions.synced import (
     BLOCKS,
     CLAUDE_IMPORT,
@@ -23,6 +22,7 @@ from conventions.synced import (
     block_text,
     find_block,
     has_claude_import,
+    hook_files,
     is_git_repo,
     normalise,
     whole_files,
@@ -53,12 +53,13 @@ PRIVATE_PATTERNS_ENV = "CONVENTIONS_PRIVATE_PATTERNS"
 
 def run(root: Path, cfg: Config, public: bool = False) -> list[str]:
     files = tracked_files(root)
+    wanted = whole_files(cfg)
     problems = [
         *check_version(cfg),
-        *check_whole_files(root, cfg, files),
+        *check_whole_files(root, cfg, files, wanted),
         *check_blocks(root, cfg),
         *check_claude(root),
-        *check_hooks_executable(root, cfg),
+        *check_hooks_executable(root, wanted),
         *check_workflows(root, cfg),
         *check_layout(files),
         *check_changesets(root),
@@ -74,12 +75,7 @@ def run(root: Path, cfg: Config, public: bool = False) -> list[str]:
 
 def tracked_files(root: Path) -> list[str]:
     if is_git_repo(root):
-        out = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
+        out = run_git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", check=True).stdout
         return sorted({f for f in out.split("\0") if f and (root / f).is_file()})
     skip = {".git", "node_modules", ".venv", "__pycache__", ".ruff_cache", ".mypy_cache", ".pytest_cache"}
     return sorted(
@@ -95,9 +91,8 @@ def check_version(cfg: Config) -> list[str]:
     return [f".conventions.toml pins {cfg.version} but this is conventions v{__version__}; run the pinned version"]
 
 
-def check_whole_files(root: Path, cfg: Config, files: list[str]) -> list[str]:
+def check_whole_files(root: Path, cfg: Config, files: list[str], wanted: dict[str, str]) -> list[str]:
     problems = []
-    wanted = whole_files(cfg)
     for rel, content in wanted.items():
         path = root / rel
         if not path.is_file():
@@ -134,13 +129,11 @@ def check_claude(root: Path) -> list[str]:
     return []
 
 
-def check_hooks_executable(root: Path, cfg: Config) -> list[str]:
+def check_hooks_executable(root: Path, wanted: dict[str, str]) -> list[str]:
     if not is_git_repo(root):
         return []
-    hooks = [rel for rel in whole_files(cfg) if rel.startswith(HOOKS_DIR + "/")]
-    out = subprocess.run(
-        ["git", "-C", str(root), "ls-files", "-s", "--", *hooks], capture_output=True, text=True, check=True
-    ).stdout
+    hooks = hook_files(wanted)
+    out = run_git(root, "ls-files", "-s", "--", *hooks, check=True).stdout
     modes = {line.split("\t", 1)[1]: line.split()[0] for line in out.splitlines() if "\t" in line}
     return [
         f"{rel} is not executable in git; `git add --chmod=+x {rel}`"
@@ -185,10 +178,8 @@ def workflow_jobs(text: str) -> dict[str, str | None]:
 def _expected_calls(cfg: Config) -> list[tuple[str, str, str]]:
     """(workflow file, job id, reusable workflow) that a repo of this profile must have."""
     calls = [("ci.yml", "conventions", "conventions-check.yml")]
-    if cfg.language == "python":
-        calls.append(("ci.yml", "ci", "python-ci.yml"))
-    if cfg.language == "node":
-        calls.append(("ci.yml", "ci", "node-ci.yml"))
+    if cfg.language:
+        calls.append(("ci.yml", "ci", f"{cfg.language}-ci.yml"))
     if cfg.profile == "python-service":
         calls.append(("ci.yml", "image", "publish-image.yml"))
     if cfg.profile == "site":
@@ -247,10 +238,11 @@ def check_workflows(root: Path, cfg: Config) -> list[str]:
 
     for file, job, reusable in _expected_calls(cfg):
         uses = jobs_by_file.get(file, {}).get(job)
-        want = f"./.github/workflows/{reusable}" if cfg.self_repo else None
-        ok = uses is not None and (
-            uses == want if cfg.self_repo else (m := REMOTE_USES.match(uses)) is not None and m.group(1) == reusable
-        )
+        if cfg.self_repo:
+            ok = uses == f"./.github/workflows/{reusable}"
+        else:
+            m = REMOTE_USES.match(uses or "")
+            ok = m is not None and m.group(1) == reusable
         if not ok:
             problems.append(
                 f"{WORKFLOWS}/{file} needs a job `{job}` that uses "

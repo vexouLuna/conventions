@@ -17,13 +17,12 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from conventions.config import Config
+from conventions.config import Config, run_git
 
 SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 BUMPS = ("auto", "patch", "minor", "major")
@@ -100,7 +99,7 @@ def _init_files(root: Path, name: str) -> list[str]:
     named = [rel for rel in (f"src/{module}/__init__.py", f"{module}/__init__.py") if (root / rel).is_file()]
     if named:
         return named
-    packages = sorted(p for p in (root / "src").glob("*/__init__.py")) if (root / "src").is_dir() else []
+    packages = list((root / "src").glob("*/__init__.py"))
     return [packages[0].relative_to(root).as_posix()] if len(packages) == 1 else []
 
 
@@ -121,9 +120,9 @@ def sources(root: Path) -> list[Source]:
                 text = lock.read_text(encoding="utf-8")
                 span = _uv_lock_block(text, name)
                 if span:
-                    m = re.search(r'^version\s*=\s*"([^"]*)"', text[span[0] : span[1]], re.M)
+                    m = _PYPROJECT_VERSION_RE.search(text[span[0] : span[1]])
                     if m:
-                        found.append(Source("uv.lock", f"package {name}", m.group(1)))
+                        found.append(Source("uv.lock", f"package {name}", m.group(2)))
             for rel in _init_files(root, name):
                 m = _DUNDER_RE.search((root / rel).read_text(encoding="utf-8"))
                 if m:
@@ -147,7 +146,10 @@ def sources(root: Path) -> list[Source]:
 
 def current(root: Path) -> str | None:
     """The repo's version, or None if it has none. Raises when its files disagree."""
-    found = sources(root)
+    return _agreed(sources(root))
+
+
+def _agreed(found: list[Source]) -> str | None:
     if not found:
         return None
     values = {s.value for s in found}
@@ -169,12 +171,15 @@ def _sub_once(text: str, pattern: re.Pattern[str], new: str, where: str) -> str:
     return out
 
 
-def _rewrite(path: Path, edit: Callable[[str], str]) -> None:
-    """Apply `edit` to a file's text, keeping its line endings."""
-    raw = path.read_bytes().decode("utf-8")
+def _rewrite(path: Path, edit: Callable[[str], str]) -> bool:
+    """Apply `edit` to a file's text, keeping its line endings. True if the file changed."""
+    before = path.read_bytes()
+    raw = before.decode("utf-8")
     crlf = "\r\n" in raw
     text = edit(raw.replace("\r\n", "\n"))
-    path.write_bytes((text.replace("\n", "\r\n") if crlf else text).encode("utf-8"))
+    after = (text.replace("\n", "\r\n") if crlf else text).encode("utf-8")
+    path.write_bytes(after)
+    return after != before
 
 
 def _editor(root: Path, rel: str, new: str) -> Callable[[str], str]:
@@ -224,13 +229,11 @@ def set_version(root: Path, new: str) -> list[str]:
         raise VersionError("this repo has no version (no [project] version, no package.json version)")
     changed: list[str] = []
     for rel in dict.fromkeys(s.path for s in found):
-        path = root / rel
-        before = path.read_bytes()
-        _rewrite(path, _editor(root, rel, new))
-        if path.read_bytes() != before:
+        if _rewrite(root / rel, _editor(root, rel, new)):
             changed.append(rel)
-    if current(root) != new:
-        raise VersionError(f"wrote {new}, but the files now say {current(root)}")
+    now = current(root)
+    if now != new:
+        raise VersionError(f"wrote {new}, but the files now say {now}")
     return changed
 
 
@@ -238,7 +241,7 @@ def set_version(root: Path, new: str) -> list[str]:
 
 
 def git(root: Path, *args: str, check: bool = True) -> str:
-    proc = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=False)
+    proc = run_git(root, *args)
     if check and proc.returncode != 0:
         raise VersionError(f"git {' '.join(args)}: {proc.stderr.strip()}")
     return proc.stdout
@@ -314,9 +317,7 @@ def next_version(root: Path, requested: str = "auto", ref: str = "HEAD") -> Next
 def _version_at(root: Path, ref: str) -> str | None:
     """The primary version (pyproject.toml, else package.json) as of `ref`."""
     for rel in ("pyproject.toml", "package.json"):
-        proc = subprocess.run(
-            ["git", "-C", str(root), "show", f"{ref}:{rel}"], capture_output=True, text=True, check=False
-        )
+        proc = run_git(root, "show", f"{ref}:{rel}")
         if proc.returncode != 0:
             continue
         if rel == "pyproject.toml":
@@ -337,13 +338,14 @@ def check(root: Path, cfg: Config, against: str | None = None) -> tuple[list[str
     `main`) in a `flow = "dev"` repo, the version must also be above the base's and its tag unused."""
     notes: list[str] = []
     try:
-        here = current(root)
+        found = sources(root)
+        here = _agreed(found)
     except VersionError as e:
         return [str(e)], notes
     if here is None:
         notes.append("no version in this repo; nothing to check")
         return [], notes
-    notes.append(f"version {here}, in " + ", ".join(dict.fromkeys(s.path for s in sources(root))))
+    notes.append(f"version {here}, in " + ", ".join(dict.fromkeys(s.path for s in found)))
     if against is None:
         return [], notes
     if cfg.flow != "dev":

@@ -42,14 +42,18 @@ def git(root: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=True).stdout
 
 
+def init_repo(root: Path) -> None:
+    git(root, "init", "-q", "-b", "main")
+    git(root, "config", "user.email", "test@example.com")
+    git(root, "config", "user.name", "test")
+
+
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
     """A python-lib repo that has adopted the conventions and should pass the check."""
     root = tmp_path / "sample"
     root.mkdir()
-    git(root, "init", "-q", "-b", "main")
-    git(root, "config", "user.email", "test@example.com")
-    git(root, "config", "user.name", "test")
+    init_repo(root)
     (root / config.CONFIG_NAME).write_text(config.render(PIN, "python-lib", "trunk"), encoding="utf-8")
     (root / ".python-version").write_text("3.13\n", encoding="utf-8")
     (root / "uv.lock").write_text("version = 1\n", encoding="utf-8")
