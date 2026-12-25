@@ -8,7 +8,7 @@ import pytest
 from conventions import check, config, synced, version
 from conventions.cli import main
 
-from .conftest import PIN, git
+from .conftest import PIN, git, init_repo
 
 PYPROJECT = """\
 [project]
@@ -50,9 +50,7 @@ def py(tmp_path: Path) -> Path:
     (root / "uv.lock").write_text(UV_LOCK, encoding="utf-8")
     (root / "src/sample_bot/__init__.py").write_text(INIT, encoding="utf-8")
     (root / config.CONFIG_NAME).write_text(config.render(PIN, "python-service", "dev"), encoding="utf-8")
-    git(root, "init", "-q", "-b", "main")
-    git(root, "config", "user.email", "test@example.com")
-    git(root, "config", "user.name", "test")
+    init_repo(root)
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "chore: release 0.9.1")
     git(root, "tag", "v0.9.1")

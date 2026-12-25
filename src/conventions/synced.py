@@ -13,7 +13,6 @@ The repo's own CLAUDE.md imports `.conventions/CLAUDE.md` on its first line.
 from __future__ import annotations
 
 import re
-import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from importlib.resources import files
@@ -21,7 +20,7 @@ from importlib.resources.abc import Traversable
 from pathlib import Path
 from urllib.parse import quote, urlencode, urlsplit
 
-from conventions.config import OWNER, Config
+from conventions.config import OWNER, Config, run_git
 
 FILES = files("conventions") / "files"
 CONVENTIONS_DIR = ".conventions"
@@ -170,12 +169,12 @@ def has_claude_import(text: str) -> bool:
     return first == CLAUDE_IMPORT
 
 
-def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=False)
+def hook_files(wanted: dict[str, str]) -> list[str]:
+    return [rel for rel in wanted if rel.startswith(HOOKS_DIR + "/")]
 
 
 def is_git_repo(root: Path) -> bool:
-    return _git(root, "rev-parse", "--is-inside-work-tree").stdout.strip() == "true"
+    return run_git(root, "rev-parse", "--is-inside-work-tree").stdout.strip() == "true"
 
 
 def sync(root: Path, cfg: Config) -> list[str]:
@@ -211,13 +210,13 @@ def sync(root: Path, cfg: Config) -> list[str]:
     claude = root / "CLAUDE.md"
     write("CLAUDE.md", claude_md(claude.read_text(encoding="utf-8") if claude.is_file() else None, root.name))
 
-    hooks = sorted(rel for rel in wanted if rel.startswith(HOOKS_DIR + "/"))
+    hooks = hook_files(wanted)
     for rel in hooks:
         (root / rel).chmod(0o755)
     if is_git_repo(root):
         # Windows has no executable bit to carry, so record it in the index, where CI reads it from.
-        _git(root, "add", "--chmod=+x", *hooks)
-        if _git(root, "config", "core.hooksPath").stdout.strip() != HOOKS_DIR:
-            _git(root, "config", "core.hooksPath", HOOKS_DIR)
+        run_git(root, "add", "--chmod=+x", *hooks)
+        if run_git(root, "config", "core.hooksPath").stdout.strip() != HOOKS_DIR:
+            run_git(root, "config", "core.hooksPath", HOOKS_DIR)
             changes.append(f"set git config core.hooksPath {HOOKS_DIR}")
     return changes

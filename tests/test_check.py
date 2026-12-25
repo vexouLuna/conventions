@@ -4,12 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from conventions import __version__, check, config, synced
+from conventions import check, config, synced
 from conventions.cli import main
 
-from .conftest import git
-
-V = f"v{__version__}"
+from .conftest import PIN, git
 
 
 def problems(root: Path, public: bool = False) -> list[str]:
@@ -29,7 +27,7 @@ def test_edited_synced_file_fails(repo: Path) -> None:
     path = repo / ".conventions/CLAUDE.md"
     path.write_text(path.read_text(encoding="utf-8") + "\nAn extra rule.\n", encoding="utf-8")
     assert problems(repo) == [
-        f".conventions/CLAUDE.md differs from conventions {V}; "
+        f".conventions/CLAUDE.md differs from conventions {PIN}; "
         "run `conventions sync` at the pinned version and commit the result"
     ]
     assert main(["-C", str(repo), "check"]) == 1
@@ -57,10 +55,10 @@ def test_missing_and_stray_files_fail(repo: Path) -> None:
 
 def test_version_mismatch_fails(repo: Path) -> None:
     toml = repo / config.CONFIG_NAME
-    toml.write_text(toml.read_text(encoding="utf-8").replace(f'"{V}"', '"v0.9.0"'), encoding="utf-8")
+    toml.write_text(toml.read_text(encoding="utf-8").replace(f'"{PIN}"', '"v0.9.0"'), encoding="utf-8")
     found = problems(repo)
-    assert any(f"pins v0.9.0 but this is conventions {V}" in p for p in found)
-    assert any(f"uses conventions-check.yml@{V}, but .conventions.toml pins v0.9.0" in p for p in found)
+    assert any(f"pins v0.9.0 but this is conventions {PIN}" in p for p in found)
+    assert any(f"uses conventions-check.yml@{PIN}, but .conventions.toml pins v0.9.0" in p for p in found)
 
 
 # --- managed blocks ----------------------------------------------------------------------------------
@@ -78,7 +76,7 @@ def test_edited_block_fails(repo: Path) -> None:
     path = repo / ".gitignore"
     path.write_text(path.read_text(encoding="utf-8").replace("# conventions:end", "*.log\n# conventions:end"))
     assert problems(repo) == [
-        f".gitignore: the conventions block differs from {V}; "
+        f".gitignore: the conventions block differs from {PIN}; "
         "run `conventions sync` at the pinned version and commit the result"
     ]
 
@@ -316,8 +314,8 @@ def test_site_has_publish_badge_and_no_version_badge(repo: Path) -> None:
 def test_conventions_pin_badge(repo: Path) -> None:
     cfg = config.load(repo)
     body = synced.badges(cfg)
-    assert f"(https://img.shields.io/badge/conventions-{V}-blue)" in body
-    assert f"(https://github.com/vexouLuna/conventions/tree/{V})" in body
+    assert f"(https://img.shields.io/badge/conventions-{PIN}-blue)" in body
+    assert f"(https://github.com/vexouLuna/conventions/tree/{PIN})" in body
     cfg.self_repo = True
     assert "badge/conventions-" not in synced.badges(cfg)
 

@@ -75,11 +75,13 @@ class Config:
         return "dev" if self.flow == "dev" else "main"
 
 
+def run_git(root: Path, *args: str, check: bool = False) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=check)
+
+
 def github_repo(root: Path) -> str:
     """ "owner/name" from the origin remote, else this owner and the folder's name."""
-    url = subprocess.run(
-        ["git", "-C", str(root), "remote", "get-url", "origin"], capture_output=True, text=True, check=False
-    ).stdout.strip()
+    url = run_git(root, "remote", "get-url", "origin").stdout.strip()
     m = _GITHUB_REMOTE_RE.search(url)
     return m.group(1) if m else f"{OWNER}/{root.resolve().name}"
 

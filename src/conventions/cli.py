@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -68,8 +69,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "check":
             problems = check.run(root, cfg, public=args.public)
-            for problem in problems:
-                print(f"::error::{problem}" if _in_ci() else f"error: {problem}")
+            _print_problems(problems)
             if problems:
                 print(f"\n{len(problems)} problem(s) against conventions {cfg.version}", file=sys.stderr)
                 return 1
@@ -117,8 +117,7 @@ def _version(root: Path, cfg: config.Config, args: argparse.Namespace) -> int:
         problems, notes = version.check(root, cfg, against=args.against)
         for note in notes:
             print(f"note: {note}")
-        for problem in problems:
-            print(f"::error::{problem}" if _in_ci() else f"error: {problem}")
+        _print_problems(problems)
         return 1 if problems else 0
     if args.action == "next":
         nxt = version.next_version(root, args.bump, args.ref)
@@ -134,11 +133,7 @@ def _version(root: Path, cfg: config.Config, args: argparse.Namespace) -> int:
 
 
 def _sync(root: Path) -> int:
-    try:
-        cfg = config.load(root)
-    except config.ConfigError as e:
-        print(f"conventions: {e}", file=sys.stderr)
-        return 1
+    cfg = config.load(root)
     changes = synced.sync(root, cfg)
     for line in changes:
         print(f"  {line}")
@@ -148,7 +143,10 @@ def _sync(root: Path) -> int:
     return 0
 
 
-def _in_ci() -> bool:
-    import os
+def _print_problems(problems: list[str]) -> None:
+    for problem in problems:
+        print(f"::error::{problem}" if _in_ci() else f"error: {problem}")
 
+
+def _in_ci() -> bool:
     return os.environ.get("GITHUB_ACTIONS") == "true"
